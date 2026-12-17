@@ -3,6 +3,7 @@
 import re
 from dataclasses import dataclass, field
 from graphlib import CycleError, TopologicalSorter
+from pathlib import Path
 
 
 @dataclass
@@ -16,6 +17,24 @@ class Item:
     closed: bool
     depends: list[str] = field(default_factory=list)
     outcome: str = ""
+    file: str = ""
+    dep_line: int = 0
+
+
+@dataclass
+class _Context:
+    items: list[Item] = field(default_factory=list)
+    issues: list[dict] = field(default_factory=list)
+    stages: set[str] = field(default_factory=set)
+    ids: dict[str, Item] = field(default_factory=dict)
+    names: set[str] = field(default_factory=set)
+    main_stages: int = 0
+
+    def issue(self, line, message, severity="error", file=""):
+        diagnostic = {"severity": severity, "line": line, "message": message}
+        if file:
+            diagnostic["file"] = file
+        self.issues.append(diagnostic)
 
 
 _STAGE = r"M(?:0|[1-9][0-9]*)"
@@ -67,16 +86,16 @@ def _field(text):
     return None
 
 
-def _validate_graph(items, ids, dep_lines, issue):
+def _validate_graph(items, ids, issue):
     for current in items:
-        line = dep_lines.get(current.line, current.line)
+        line = current.dep_line or current.line
         for dep in current.depends:
             if dep not in ids:
-                issue(line, f"{current.id}: 未知依赖 {dep}")
+                issue(line, f"{current.id}: 未知依赖 {dep}", file=current.file)
             elif dep == current.id:
-                issue(line, f"{current.id}: 不可自依赖")
+                issue(line, f"{current.id}: 不可自依赖", file=current.file)
             elif ids[dep].outcome in {"failed", "stopped", "superseded"}:
-                issue(line, f"{current.id}: 前置 {dep} 的 Outcome 为 {ids[dep].outcome}，需要改道", "warning")
+                issue(line, f"{current.id}: 前置 {dep} 的 Outcome 为 {ids[dep].outcome}，需要改道", "warning", file=current.file)
 
     graph = {ident: [dep for dep in item.depends if dep in ids and dep != ident]
              for ident, item in ids.items()}
@@ -86,10 +105,11 @@ def _validate_graph(items, ids, dep_lines, issue):
         cycle = exc.args[1]
         # graphlib reports the path in edge order; each node lists its predecessors.
         node = cycle[1]
-        issue(dep_lines.get(ids[node].line, ids[node].line), "依赖循环: " + " -> ".join(cycle))
+        item = ids[node]
+        issue(item.dep_line or item.line, "依赖循环: " + " -> ".join(cycle), file=item.file)
 
 
-def _apply_field(declaration, line_no, stage, item, stage_fields, item_fields, dep_lines, issue):
+def _apply_field(declaration, line_no, stage, item, stage_fields, item_fields, issue):
     """Validate and apply a reserved field in its current context."""
     key, value, valid = declaration
     if not valid:
@@ -127,26 +147,27 @@ def _apply_field(declaration, line_no, stage, item, stage_fields, item_fields, d
             issue(line_no, f"{ident}: Depends on 格式不合法: {value}")
         else:
             item.depends = deps
-            dep_lines[item.line] = line_no
+            item.dep_line = line_no
             if len(set(deps)) != len(deps):
                 issue(line_no, f"{ident}: 依赖编号重复")
 
 
-def parse(text: str) -> tuple[list[Item], list[dict]]:
-    """Parse roadmap items and return them with static diagnostics."""
-    items, issues = [], []
-    stages, ids, names = set(), {}, set()
+def _parse_file(context, file, text, archive):
+    items = context.items
+    stages, ids, names = context.stages, context.ids, context.names
     stage = None
     item = None
     stage_fields, item_fields = set(), set()
-    dep_lines = {}
+    local_stages = []
 
     def issue(line, message, severity="error"):
-        issues.append({"severity": severity, "line": line, "message": message})
+        context.issue(line, message, severity, file)
 
     def finish_stage():
         if stage and "Priority" not in stage_fields:
             issue(stage["line"], f'{stage["id"]}: 缺少 Priority')
+        if stage and archive and not stage["closed"]:
+            issue(stage["line"], f'{stage["id"]}: 归档阶段必须有非空 Closed')
 
     for line_no, stripped in _content_lines(text):
         if re.match(r"^#{1,6}M\d", stripped):
@@ -164,6 +185,9 @@ def parse(text: str) -> tuple[list[Item], list[dict]]:
                     if sid in stages:
                         issue(line_no, f"{sid}: 阶段编号重复")
                     stages.add(sid)
+                    local_stages.append((sid, line_no))
+                    if not archive:
+                        context.main_stages += 1
                     stage = {"id": sid, "title": title, "line": line_no, "priority": "", "closed": False, "started": False}
                 elif re.match(r"M\d", content):
                     issue(line_no, f"阶段标题不合法: {content}")
@@ -184,6 +208,7 @@ def parse(text: str) -> tuple[list[Item], list[dict]]:
                         issue(line_no, f"{ident}: Change 名称重复: {name}")
                     names.add(name)
                     item = Item(ident, name, line_no, stage["priority"], stage["id"], stage["title"], stage["closed"])
+                    item.file = file
                     items.append(item)
                     ids.setdefault(ident, item)
                 elif re.match(r"M\d", content):
@@ -194,11 +219,33 @@ def parse(text: str) -> tuple[list[Item], list[dict]]:
 
         declaration = _field(stripped)
         if declaration:
-            _apply_field(declaration, line_no, stage, item, stage_fields, item_fields, dep_lines, issue)
+            _apply_field(declaration, line_no, stage, item, stage_fields, item_fields, issue)
 
     finish_stage()
-    if not stages:
-        issue(1, "计划为空或没有有效阶段")
+    if archive:
+        filename = Path(file).name
+        if not local_stages:
+            issue(1, f"{filename}: 归档文件没有有效阶段")
+        for index, (sid, line_no) in enumerate(local_stages):
+            if filename != f"{sid}.md":
+                issue(line_no, f"{sid}: 阶段编号与归档文件名 {filename} 不一致")
+            if index:
+                issue(line_no, f"{sid}: 归档文件只允许一个阶段")
 
-    _validate_graph(items, ids, dep_lines, issue)
+
+def parse_documents(documents):
+    """Parse independent Markdown contexts, then validate their shared graph."""
+    context = _Context()
+    for file, text, archive in documents:
+        _parse_file(context, file, text, archive)
+    if not context.stages:
+        context.issue(1, "计划为空或没有有效阶段", file=documents[0][0])
+    _validate_graph(context.items, context.ids, context.issue)
+    only_history = not context.main_stages and any(archive for _, _, archive in documents) and bool(context.stages)
+    return context.items, context.issues, only_history
+
+
+def parse(text: str) -> tuple[list[Item], list[dict]]:
+    """Parse a single roadmap, preserving the original public interface."""
+    items, issues, _ = parse_documents([("", text, False)])
     return items, issues

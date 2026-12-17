@@ -40,6 +40,193 @@ class CliTests(unittest.TestCase):
         return subprocess.run([str(CLI), command, "--root", str(self.root)],
                               env=self.env, capture_output=True, text=True)
 
+    def test_reject_external_and_cyclic_plan_paths(self):
+        self.fake_tool({"root": {"path": str(self.root)}, "changes": []})
+        with tempfile.TemporaryDirectory() as external:
+            external = Path(external)
+            (external / "M0.md").write_text("## M0: Old\n- Priority: P0\n- Closed: done\n")
+            archive = self.root / "openspec" / "roadmaps" / "archive"
+            archive.parent.mkdir()
+            for target, link in ((external, archive), (external / "M0.md", self.plan)):
+                if link == self.plan:
+                    link.unlink()
+                link.symlink_to(target)
+                for command in ("validate", "status", "next"):
+                    code, data = self.run_cli(command)
+                    self.assertEqual(code, 2)
+                    self.assertEqual(data["next"], [])
+                    self.assertEqual(data["issues"][0]["file"], str(link))
+                link.unlink()
+            self.plan.write_text(PLAN)
+            archive.mkdir()
+            link = archive / "M0.md"
+            link.symlink_to(external / "M0.md")
+            code, data = self.run_cli("next")
+            self.assertEqual(code, 2)
+            self.assertEqual(data["next"], [])
+            self.assertEqual(data["issues"][0]["file"], str(link))
+            link.unlink()
+            link.symlink_to(link)
+            code, data = self.run_cli("next")
+            self.assertEqual(code, 2)
+            self.assertEqual(data["issues"][0]["file"], str(link))
+            link.unlink()
+            archive.rmdir()
+            archive.symlink_to(archive)
+            code, data = self.run_cli("next")
+            self.assertEqual(code, 2)
+            self.assertEqual(data["issues"][0]["file"], str(archive))
+
+    def test_in_tree_symlinks_remain_readable(self):
+        real = self.root / "inside"
+        real.mkdir()
+        (real / "M0.md").write_text("## M0: Old\n- Priority: P0\n- Closed: done\n")
+        archive = self.root / "openspec" / "roadmaps" / "archive"
+        archive.parent.mkdir()
+        archive.symlink_to(real)
+        self.plan.write_text("## M1: New\n- Priority: P0\n")
+        self.assertEqual(self.run_cli("validate")[0], 0)
+
+    def test_only_history_next_shows_blocked_items(self):
+        archive = self.root / "openspec" / "roadmaps" / "archive"
+        archive.mkdir(parents=True)
+        self.plan.write_text("# Roadmap\n")
+        (archive / "M0.md").write_text(
+            "## M0: Old\n- Priority: P0\n- Closed: done\n"
+            "### M0.1: alpha\n### M0.2: beta\n- Depends on: M0.1\n"
+            "### M0.3: gamma\n")
+        self.fake_tool({"root": {"path": str(self.root)}, "changes": []})
+        result = self.human("next")
+        self.assertEqual(result.returncode, 0)
+        self.assertIn("当前无待排期里程碑", result.stdout)
+        self.assertIn("M0.2 beta", result.stdout)
+        self.assertIn("等待: M0.1", result.stdout)
+        self.assertNotIn("M0.3", result.stdout)
+        self.assertNotIn("推荐:", result.stdout)
+        self.assertEqual(self.run_cli("next")[1]["next"], [])
+
+    def test_manual_archive_preserves_dependency_and_sources(self):
+        archived = "## M0: Phase\n- Priority: P0\n- Closed: done\n### M0.1: alpha\n- Outcome: passed\n"
+        active = "## M1: Next\n- Priority: P1\n### M1.1: beta\n- Depends on: M0.1\n"
+        self.plan.write_text(archived + active)
+        self.fake_tool({"root": {"path": str(self.root)}, "changes": [
+            {"name": "2026-01-01-alpha", "archived": True, "completedTasks": 1, "totalTasks": 1}]})
+        for command in ("validate", "status", "next"):
+            code, before = self.run_cli(command)
+            self.assertEqual(code, 0, before)
+        archive = self.root / "openspec" / "roadmaps" / "archive"
+        self.assertEqual(self.plan.read_text(), archived + active)
+        self.assertFalse(archive.exists())
+        archive.mkdir(parents=True)
+        (archive / "M0.md").write_text(archived)
+        self.plan.write_text(active)
+        for command in ("validate", "status", "next"):
+            code, data = self.run_cli(command)
+            self.assertEqual(code, 0, data)
+        self.assertEqual(before["next"], data["next"])
+        items = {i["id"]: i for i in data["items"]}
+        self.assertEqual(items["M0.1"]["state"], "DONE")
+        self.assertEqual(items["M0.1"]["file"], str(archive / "M0.md"))
+        self.assertEqual(items["M0.1"]["line"], 4)
+        self.assertEqual(items["M1.1"]["file"], str(self.plan))
+        self.assertEqual(items["M1.1"]["state"], "READY")
+
+    def test_archive_validation_and_empty_current(self):
+        archive = self.root / "openspec" / "roadmaps" / "archive"
+        archive.mkdir(parents=True)
+        path = archive / "M0.md"
+        self.plan.write_text("# Roadmap\n")
+        path.write_text("## M0: Old\n- Priority: P0\n- Closed: done\n")
+        self.fake_tool({"root": {"path": str(self.root)}, "changes": []})
+        self.assertEqual(self.run_cli("next")[0], 0)
+        self.assertIn("当前无待排期里程碑", self.human("next").stdout)
+        path.write_text("## M0: Old\n- Priority: P0\n")
+        code, data = self.run_cli("validate")
+        self.assertEqual(code, 1)
+        self.assertTrue(any(i["file"] == str(path) for i in data["issues"]))
+        path.write_text("## M0: Old\n- Priority: P0\n- Closed: done\n### M0.1: alpha\n- Depends on: M1.1\n")
+        self.plan.write_text("## M1: New\n- Priority: P0\n### M1.1: beta\n- Depends on: M0.1\n")
+        code, data = self.run_cli("validate")
+        self.assertEqual(code, 1)
+        self.assertTrue(any("循环" in i["message"] and i["file"] in (str(path), str(self.plan))
+                            for i in data["issues"]))
+
+    def test_archive_format_and_cross_file_diagnostics(self):
+        archive = self.root / "openspec" / "roadmaps" / "archive"
+        archive.mkdir(parents=True)
+        path = archive / "M0.md"
+        self.plan.write_text("## M1: New\n- Priority: P0\n")
+        for name, text in [
+            ("wrong.md", "## M0: Old\n- Priority: P0\n- Closed: done\n"),
+            ("M0.md", "## M0: Old\n- Priority: P0\n- Closed: done\n## M2: Other\n- Priority: P1\n- Closed: done\n"),
+            ("M0.md", "## M0: Old\n- Priority: P0\n- Closed:\n"),
+        ]:
+            candidate = archive / name
+            candidate.write_text(text)
+            code, data = self.run_cli("validate")
+            self.assertEqual(code, 1)
+            self.assertTrue(any(i["file"] == str(candidate) and i["line"] for i in data["issues"]))
+            candidate.unlink()
+        candidate = archive / "M2.md"
+        candidate.write_text("# Archive\n\n## M0: Old\n- Priority: P0\n- Closed: done\n")
+        code, data = self.run_cli("validate")
+        self.assertEqual(code, 1)
+        self.assertTrue(any(i["file"] == str(candidate) and i["line"] == 3
+                            and "M0" in i["message"] and "M2" in i["message"] for i in data["issues"]))
+        candidate.unlink()
+        path.write_text("# Archive\n## M0: Old\n- Priority: P0\n- Closed: done\n"
+                        "## M2: Other\n- Priority: P1\n- Closed: done\n")
+        code, data = self.run_cli("validate")
+        self.assertEqual(code, 1)
+        self.assertTrue(any(i["file"] == str(path) and i["line"] == 5
+                            and "M2" in i["message"] and "只允许一个阶段" in i["message"]
+                            for i in data["issues"]))
+        path.unlink()
+        path.write_text("## M0: Old\n- Priority: P0\n- Closed: done\n### M0.1: alpha\n- Depends on: M9.1\n")
+        code, data = self.run_cli("validate")
+        self.assertEqual(code, 1)
+        self.assertTrue(any(i["file"] == str(path) and i["line"] == 5 and "未知依赖" in i["message"]
+                            for i in data["issues"]))
+        self.plan.write_text("## M0: Duplicate empty stage\n- Priority: P0\n")
+        self.assertTrue(any("阶段编号重复" in i["message"] for i in self.run_cli("validate")[1]["issues"]))
+
+    def test_archived_predecessor_unlock_contract_and_read_only(self):
+        archive = self.root / "openspec" / "roadmaps" / "archive"
+        archive.mkdir(parents=True)
+        path = archive / "M0.md"
+        path.write_text("## M0: Old\n- Priority: P0\n- Closed: done\n### M0.1: alpha\n- Outcome: passed\n")
+        self.plan.write_text("## M1: New\n- Priority: P0\n### M1.1: beta\n- Depends on: M0.1\n")
+        for records, unlocked in [
+            ([("2026-01-01-alpha", True, 1, 1)], True),
+            ([("alpha", False, 1, 1)], False),
+            ([("2026-01-01-alpha", True, 0, 0)], False),
+            ([("2026-01-01-alpha", True, 1, 1), ("alpha", False, 0, 1)], False),
+        ]:
+            self.fake_tool({"root": {"path": str(self.root)}, "changes": [
+                dict(name=n, archived=a, completedTasks=c, totalTasks=t) for n, a, c, t in records]})
+            before = (self.plan.read_bytes(), path.read_bytes())
+            for command in ("validate", "status", "next"):
+                code, data = self.run_cli(command)
+                self.assertEqual(code, 0)
+            self.assertEqual("M1.1" in data["next"], unlocked)
+            self.assertEqual(before, (self.plan.read_bytes(), path.read_bytes()))
+
+    def test_archive_read_error_and_context_isolation(self):
+        archive = self.root / "openspec" / "roadmaps" / "archive"
+        archive.mkdir(parents=True)
+        path = archive / "M0.md"
+        path.write_bytes(b"\xff")
+        code, data = self.run_cli("validate")
+        self.assertEqual(code, 2)
+        self.assertEqual(data["issues"][0]["file"], str(path))
+        path.write_text("## M0: Old\n- Priority: P0\n- Closed: done\n### M0.1: alpha\n")
+        self.plan.write_text("## M1: New\n- Priority: P0\n### M1.1: beta\n```\n")
+        self.fake_tool({"root": {"path": str(self.root)}, "changes": []})
+        code, data = self.run_cli("next")
+        self.assertEqual(code, 0)
+        self.assertEqual(data["next"], ["M1.1"])
+        self.assertEqual({i["id"] for i in data["items"]}, {"M0.1", "M1.1"})
+
     def test_next_human_recommendations_and_status(self):
         self.plan.write_text(PLAN + """### M0.2: running
 ### M0.3: created

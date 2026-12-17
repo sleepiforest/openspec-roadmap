@@ -2,7 +2,7 @@
 
 [English](README.md) · **简体中文**
 
-在多个 [OpenSpec](https://github.com/Fission-AI/OpenSpec) Change 之间选择下一项可做的工作。这个独立的只读 CLI 把项目的 `openspec/roadmap.md` 与实际任务和归档记录对照，检查依赖，解释阻塞原因。它不会创建、修改或归档 Change。
+在多个 [OpenSpec](https://github.com/Fission-AI/OpenSpec) Change 之间选择下一项可做的工作。一份长期 Roadmap 用 Initiative 表示业务里程碑、用 Change 表示具体需求。这个独立的只读 CLI 将主计划及可选的 Initiative 历史与实际任务、OpenSpec 归档对照；它不会创建、修改、搬移或归档这些内容。
 
 ## 快速试用
 
@@ -57,13 +57,23 @@ PROJECT=/path/to/your/project
 - 每项使用 `### M0.1: change-name`。编号稳定且唯一，阶段从 0、项从 1 起，不补零。名称与 OpenSpec 对应，不含归档日期前缀。
 - 可选 `- Depends on: M0.1, M1.2`，可跨阶段，全部前置均须通过。只引用 Change 编号。标题和字段顶格写，使用英文冒号。
 - 按验收证据写入 `- Outcome: passed`、`failed`、`stopped` 或 `superseded`。只有**唯一匹配、任务数非零且全部完成、已归档并标明 `passed`** 的项才会解锁下游。
-- 阶段结束时，在首项之前写 `- Closed: 原因和去向`。关闭只停止排期，不代替 Change 验收或归档。
+- 阶段结束时，在首项之前写 `- Closed: 原因和去向`。关闭只停止排期，也可以继续留在主文件；关闭或归档 Initiative 都不代替 OpenSpec Change 的验收或归档。
+
+### 手工归档 Initiative
+
+归档由人决定并手动执行。以[样例](examples/roadmap.md)中已关闭的 M0 为例：
+
+1. 确认 M0 的 `Closed` 非空，已记录结论、证据和遗留事项去向。首次归档时创建 `openspec/roadmaps/archive/`。
+2. 将 `openspec/roadmap.md` 中从 `## M0: ...` 开始、到下一个 `##` 标题之前或文件末尾的完整小节剪切到 `openspec/roadmaps/archive/M0.md`。每个 `.md` 文件只放一个里程碑，文件名与原编号一致。
+3. 在项目根目录运行 `roadmap validate` 和 `roadmap status` 核对。归档最后一个里程碑后也要保留主文件，里面可以只留标题。下一轮在主文件使用新编号。
+
+原有单文件计划仍然有效。主文件和归档都须位于项目工作树内，使用符号链接时，其目标也须在工作树内。CLI 跨主文件和归档检查编号、名称及依赖。`status --json` 可查历史条目的来源文件和行号，`next` 不推荐已关闭里程碑中的工作。
 
 参见[本项目计划](openspec/roadmap.md)、[跨阶段样例](examples/roadmap.md)、[设计说明](docs/design.md)和[上游讨论](docs/references.md)。单独复制样例不会复制归档记录。
 
 ## 自动化
 
-加 `--json` 后，标准输出为一个 JSON 对象，日志写到标准错误。`issues` 列出诊断；查询结果的 `items` 包含 `state`、`created` 和 `blocked_by`，`next` 是有序编号数组。只查所选工作树，不判断是否已合入主干。
+加 `--json` 后，标准输出为一个 JSON 对象，日志写到标准错误。`issues` 列出诊断；查询结果的 `items` 包含 `state`、`created`、`blocked_by`、`file` 和 `line`，历史条目也有来源位置；`next` 是有序编号数组。只查所选工作树，不判断是否已合入主干。
 
 `READY` 和 `IN_PROGRESS` 可推荐。`BLOCKED` 表示依赖未满足，`REVIEW` 需核对归档和结论，`UNKNOWN` 表示证据缺失或重名冲突。只有 `DONE` 满足前置。`next` 为空不代表全部完成。
 

@@ -5,7 +5,7 @@ description: 用项目的 openspec/roadmap.md 和只读 CLI 规划多轮 Initiat
 
 # Roadmap
 
-先确定用户要查的**业务项目工作树**。从该项目读取 `AGENTS.md`、`openspec/roadmap.md` 和相关决策。只查进度时不改文件、不启动或归档 Change。
+先确定用户要查的**业务项目工作树**。从该项目读取 `AGENTS.md`、`openspec/roadmap.md` 和相关决策。需要追溯历史时，按编号查阅 `openspec/roadmaps/archive/` 中的对应文件。一份长期 Roadmap 以 Initiative 表示业务里程碑、以 Change 表示具体需求。只查进度时不改文件、不启动或归档 Change。
 
 ## 定位工具
 
@@ -28,3 +28,9 @@ description: 用项目的 openspec/roadmap.md 和只读 CLI 规划多轮 Initiat
 只修改已获授权的规划内容，遵循 `$TOOL/docs/design.md` 的格式。保留历史编号与有效决策，依赖仅写 Change 编号。调整时指出影响的下游；若目标被替代，用 `Closed` 记录原因和遗留去向，另建新编号。不要把阶段关闭当作原生归档。
 
 仅据已有验收记录填写 `Outcome` 并引用依据。任务全勾选或目录移入归档都不足以推断 `passed`。若结论缺失或冲突，报告具体缺口。修改后运行 `validate` 并列出变动编号、受影响的工作和剩余警告。业务范围不变时复用已有决定，不另设审批步骤。
+
+## Initiative 手工归档
+
+`Closed` 只表示退出排期，小节可以留在主文件。归档由人操作，Agent 只提供说明和只读核对，不代为建档或搬移。请维护者将带非空 `Closed` 的完整小节从主文件移入按原编号命名的文件，例如将 `## M0: ...` 移入 `openspec/roadmaps/archive/M0.md`。每个文件只放一个里程碑。保留主文件，有有效归档时可仅留标题。新里程碑不得复用历史编号。
+
+维护者移完后，用 `validate` 和 `status --json` 核对跨文件依赖及条目来源 `file`、`line`。里程碑归档不解除依赖：只有唯一匹配的 OpenSpec Change 已归档、任务数非零且全部完成、`Outcome: passed` 时才放行。

@@ -2,7 +2,7 @@
 
 ## Purpose
 
-用一份可读、可版本控制的 Markdown 文档组织多轮 Initiative，给人和工具提供共同的编号、依赖和阶段收尾语义，同时让项目保留原有的需求与验收资料。
+项目长期维护一份 Roadmap。每个 Initiative（阶段）代表一个业务里程碑，包含具体需求对应的 Change。阶段收尾后仍保留原编号、决策和验收依据，供后续里程碑引用。
 
 ## ADDED Requirements
 
@@ -28,8 +28,16 @@
 
 ### Requirement: 阶段收尾和变更结论
 
-阶段 SHALL 以可选的 `- Closed: 非空说明` 表示关闭，写在首项 Change 前，可连同原编号移入文档的归档区。Change 的可选单行 `- Outcome: passed` 记录已有验收结论，其他合法值是 `failed`、`stopped`、`superseded`。缺省表示未知。阶段结论与 Change 结论互不替代。
+阶段 SHALL 以可选的 `- Closed: 非空说明` 表示关闭，写在首项 Change 前。关闭只停止排期，允许已关闭阶段继续留在主文件。Change 的可选单行 `- Outcome: passed` 记录已有验收结论，其他合法值是 `failed`、`stopped`、`superseded`。缺省表示未知。阶段结论与 Change 结论互不替代。
 
 #### Scenario: 原目标被新目标替代
 - **WHEN** M0 终止，M1 采用不同目标
 - **THEN** 保留 M0 原编号、关闭原因和遗留去向，在 M1 使用新编号；M0 的未完成项不会因阶段关闭变为成功
+
+### Requirement: 人工独立归档里程碑
+
+里程碑归档 MUST 由维护者手动完成。维护者可将已关闭的完整阶段小节从主文件移至 `openspec/roadmaps/archive/`。该目录可省略；其下每个 `.md` 文件 SHALL 只含一个已关闭阶段，文件名与原编号相符，如 `M0.md`。主文件 `openspec/roadmap.md` 始终保留。
+
+#### Scenario: 归档最后一个里程碑
+- **WHEN** 维护者把带 `Closed` 的 M0 小节移入 `openspec/roadmaps/archive/M0.md`，主文件仅剩标题
+- **THEN** 计划仍然有效，历史条目可查，当前无可排期的里程碑；下一轮在主文件使用新编号

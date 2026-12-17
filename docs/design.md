@@ -1,109 +1,70 @@
-# 用一份 Roadmap 管理多项 OpenSpec 变更
+# Managing multiple OpenSpec Changes with a Roadmap
 
-首版 · 方案 C：Change 级依赖
+An OpenSpec Change covers an individual delivery; a Roadmap records the shared goal, priority, decisions and dependencies across Changes. The project owns `openspec/roadmap.md` and optional manually archived Initiative history. OpenSpec does not automatically read those files. See the bundled [format reference](../skills/openspec-roadmap/references/format.md) for the authoritative syntax and [upstream references](references.md) for the evidence behind this approach.
 
-## 1. 背景与范围
+When a requirement takes several deliveries, the owner needs to know what this round should achieve, what can proceed now, and how to close it if the goal changes. Change-level dependencies and shared decisions make that visible without requiring manually synchronized task status.
 
-一份需求通常要分几次交付。OpenSpec 管理每个 Change；项目负责人还需要知道：这一轮要取得什么结果、现在能做什么、目标变了如何收尾。
+## Design boundaries
 
-面向已有 OpenSpec 的单个 Git 项目。一份长期 Roadmap 以 Initiative 表示业务里程碑，以 Change 表示具体需求；主文件是 `openspec/roadmap.md`，可选的 Initiative 历史保存在 `openspec/roadmaps/archive/`。这是项目约定，OpenSpec 不会自动读取它。[社区提案与 CLI 边界](references.md)
+One long-lived plan uses Initiatives as milestones and Changes as concrete work. The CLI reads the plan, history and OpenSpec records; it does not write or synchronize state, scan branches, aggregate projects, or change the native OpenSpec lifecycle. The agent explains results and only edits a plan with authorization. The owner decides goals, trade-offs and acceptance.
 
-建议在项目已有的 `AGENTS.md` 中加一句入口：
+## One plan, optional history
 
-> 规划需求、选择下一项或收尾时，先读 `openspec/roadmap.md`，再用 OpenSpec 和验收证据核对实际进度。仅在目标、决策、依赖或收尾结论变化时更新计划。
-
-## 2. 目标与非目标
-
-- 一次讨论确定本轮目标、共同决策、完成条件和优先级。执行时沿用原项目的提案、验收和归档流程。
-- AI 能从文件和现有 Change 判断可继续的工作，并说明判断依据。不要求人手工同步任务状态。
-- 阶段有终点。达成、部分达成、终止或被替代都可以收尾，保留证据和遗留事项的去向。
-- 首版不做看板、自动写入、分支扫描、跨项目汇总，也不修改 OpenSpec 的命令、配置或规格格式。
-
-## 3. 一份长期计划与可选历史
-
-以“验证一种导出格式，再决定是否上线”为例。决策只需记录一次，后续每个 Change 都能引用它。
-
-| 做法 | 好处 | 代价 |
+| Approach | Benefit | Trade-off |
 | --- | --- | --- |
-| 主文件保留所有小节 | 看一处就能知道优先级、约束和依赖；兼容原有计划 | 长期积累后查找当前目标可能困难 |
-| 主文件加可选历史 | 已关闭小节可由人移入独立文件，保留跨轮引用 | 人工维护移动及相关链接 |
+| Keep every Initiative in the main file | Priorities, constraints and dependencies are visible in one place; the original single-file format remains valid. | Current goals become harder to find as history grows. |
+| Move closed Initiatives to optional history | Keeps the current plan focused while preserving cross-round references. | A person must maintain the moves and related links. |
 
-关闭与归档分开：`Closed` 只退出排期，小节可以留在主文件；是否拆分由人决定并手工操作。CLI 只读取，跨主文件和历史检查编号、引用和循环，AI 负责解释结果。
+The main file remains `openspec/roadmap.md`; optional history lives in `openspec/roadmaps/archive/M0.md` and similarly numbered files. `Closed` removes an Initiative from scheduling, but its section can remain in the main file. A person decides whether to move it. The read-only CLI checks IDs, references and cycles across both locations.
 
-## 4. 一轮工作如何推进
+## Workflow and evidence
 
 ```mermaid
 flowchart TD
-    A[负责人和 AI 对齐目标与取舍] --> B[在项目 Roadmap 记录本轮计划]
-    B --> C[AI 核对依赖和现有成果]
-    C --> D{下一项是否可做}
-    D -->|是| E[按项目原流程创建或继续 Change]
-    E --> F[验收结果与证据]
+    A[Owner and agent align goals and trade-offs] --> B[Record the agreed plan in the project Roadmap]
+    B --> C[Check dependencies and existing results against history and OpenSpec]
+    C --> D{Can the next Change proceed?}
+    D -->|Yes| E[Create or continue the Change using the native workflow]
+    E --> F[Review acceptance results and evidence]
     F --> C
-    D -->|缺少前提| G[指出缺口或提出改道建议]
-    D -->|目标达成或停止| H[记录结果和遗留项去向；人可手工归档本轮]
+    D -->|Prerequisite missing| G[Explain the gap or suggest an alternative]
+    D -->|Goal achieved or stopped| H[Record the outcome and disposition of remaining work]
+    H --> I[Owner may manually archive the closed Initiative]
 ```
 
 ```mermaid
 flowchart TD
-    Owner[负责人] -->|目标与优先级| AI[AI 助手]
-    subgraph Project[业务项目 Git 仓库]
+    Owner[Owner] -->|Goals and priorities| Agent[Agent]
+    subgraph Project[Business project worktree]
         R[openspec/roadmap.md]
-        H[可选 Initiative 历史]
-        S[OpenSpec 变更与归档]
-        V[验收记录和交付物]
+        H[Optional Initiative history]
+        S[OpenSpec Changes and archives]
+        V[Acceptance records and deliverables]
     end
-    AI <-->|按授权维护计划| R
-    S --> CLI[OpenSpec 原生命令]
-    CLI --> Tool[Roadmap CLI]
+    Agent <-->|Authorized plan maintenance| R
+    S --> Native[Native OpenSpec CLI]
+    Native --> Tool[Read-only Roadmap CLI]
     R --> Tool
     H --> Tool
-    Tool -->|进度与依赖| AI
-    V -->|结果证据| AI
-    AI -->|建议下一步及原因| Owner
+    Tool -->|Progress, dependencies and source locations| Agent
+    V -->|Acceptance evidence| Agent
+    Agent -->|Recommendation and reasons| Owner
 ```
 
-| 信息 | 只在这里维护 |
+The CLI compares the main plan and history with OpenSpec records; acceptance records and deliverables provide separate evidence for the agent and owner. A completed task list or archive alone is not acceptance.
+
+| Information | Authoritative location |
 | --- | --- |
-| 阶段优先级、目标、共同决策、Change 归属和依赖、收尾结论 | 项目的 `openspec/roadmap.md` 或手工移入的 Initiative 历史 |
-| 实施方案、任务及变更验收 | 对应的 OpenSpec Change；现行行为以项目规格为准 |
-| 研究报告、成本明细等实际成果 | 项目原有文档或案例目录，Roadmap 只引用 |
+| Goals, priorities, shared decisions, Change dependencies, closure | Project Roadmap or its Initiative history |
+| Implementation, tasks and acceptance | The relevant OpenSpec Change and project specifications |
+| Research and deliverables | Existing project documents, linked from the Roadmap |
 
-## 5. 最小约定
+Align the goal and completion conditions, plan stable IDs and dependencies, and use the read-only CLI to check what can be continued. Acceptance evidence determines the outcome; close an Initiative with a reason and disposition when finished, stopped or replaced. A human can then move its complete closed section to history. Closing or moving an Initiative is distinct from archiving and accepting a Change.
 
-### 格式
+## Examples
 
-使用 UTF-8。阶段标题为 `## M0: 阶段名`，Change 标题为 `### M0.1: change-name`。阶段从 0、项从 1 起，不补零，允许跳号。名称以小写字母开头，仅用小写字母、数字和段间连字符。编号与名称跨主文件及历史唯一。
+The [fresh distribution example](../skills/openspec-roadmap/assets/roadmap.md) has no prerequisite history: with no same-name OpenSpec records, M0.1 is recommended and M0.2 is blocked on M0.1. Copying the plan never copies acceptance evidence. M0.2 becomes eligible only when exactly one matching M0.1 OpenSpec record exists across active and archived records, that record is archived, its task count is nonzero and all tasks are completed, and the plan records `Outcome: passed` based on acceptance evidence. A same-name active record and archive together yield `UNKNOWN` and do not unlock M0.2.
 
-标题和字段顶格写，用英文冒号。四空格或制表符缩进的代码、围栏内的示例不声明条目、验收结论或依赖。要在正文演示保留字段，请使用代码围栏。
+The [historical export exercise](../examples/roadmap.md) retains a closed M0 and its dependent M1 and M2. Its format comparison found CSV usable and JSON unusable; accepting the comparison does not prove JSON support. M1.2 waits for M1.1 to be accepted and archived, even if tasks are checked on a task branch. If delivery changes to API-only, close M1 as superseded, explain the disposition of M1.2 and reuse the accepted interface in a new Initiative.
 
-| 位置 | 单行字段（每个最多一次） | 含义 |
-| --- | --- | --- |
-| 阶段首个 Change 前 | `- Priority: P0` | 必填；P0 至 P3 依次降低 |
-| 同上 | `- Closed: 关闭原因和去向` | 可选；说明非空，整轮退出排期 |
-| Change 下 | `- Depends on: M0.1, M1.2` | 可选；逗号分隔，全部满足才放行。只接受编号，不支持成果路径或条件表达式 |
-| Change 下 | `- Outcome: passed` | 可选；已有验收结论，取值 `passed`、`failed`、`stopped`、`superseded`。未写表示未知 |
-
-`roadmap validate` 检查这些约定；`openspec validate` 检查原生规格与变更。只有 OpenSpec 中唯一匹配、任务完成且已归档的 Change 另有 `passed` 结论时才满足前置。阶段关闭和单项成功相互独立。
-
-### 如何维护
-
-1. **计划。** 每轮用稳定编号 `M0`、`M1`……编号不代表顺序，不重排或复用。每行 `M1.1` 默认对应一个 Change，以名称关联，归档日期前缀不属于名称。计划时先写候选名，准备做时才创建；实际名称变化只改这一处。拆分时新增编号，已做的工作保留原编号和去向。
-2. **选下一项。** 先排除已关闭阶段和前置未满足的项，按阶段优先级排序，同级在途优先，然后按文档顺序。所有项都受阻时，列出直接前置。
-3. **查进度。** `roadmap status` 只读指定工作树。可用 `openspec list --all --json` 对照任务和归档，用 `openspec status --change <name> --json` 核对规划产物。未查到时先核对分支和归档名，不据此断言从未创建。
-4. **调整。** 目标不变时按需调整范围、次序和依赖。目标改变时，关闭旧阶段并指向新编号，注明未完成的 Change 继续、移交或停止。一个 Change 只在一个当前阶段排期，其他阶段引用它的结果。
-5. **收尾。** 对照完成条件，记录日期、结论、证据或停止原因、遗留项去向，填写非空 `Closed`。复用已有验收结论，不增加逐项审批。关闭后可留在主文件，或由人按下列步骤手工归档；CLI 和 Skill 均不自动搬移。阶段归档不代替 OpenSpec 的 Change 归档或验收，也不自动解除依赖。
-
-### 人工拆分历史
-
-例如用[单文件样例](../examples/roadmap.md)中的 M0：先确认 `Closed` 非空，再由人将从 `## M0: ...` 到下一个 `##` 标题或文件末尾的完整小节移到 `openspec/roadmaps/archive/M0.md`，保留编号、Priority、全部 Change、依赖、结论及证据。目录可选，每个直接存放的 `*.md` 文件恰含一个 Initiative，文件名严格为对应的 `M编号.md`。始终保留主文件；存在有效归档时可只留标题。新轮次不得复用历史编号。
-
-操作后运行 `roadmap validate` 检查跨文件唯一性和依赖，用 `roadmap status --json` 核对历史条目的来源文件和行号。`next` 排除已关闭阶段。原单文件格式仍有效。
-
-### 用[导出工具样例](../examples/roadmap.md)核查这套方法
-
-- M0 的 JSON 试验失败，仍回答了兼容性问题，因此 M0 可达成。若另有工作要求 JSON 可用，应另立验证 JSON 支持的前置 Change，不能只依赖这次对照实验。
-- M1.1 在任务分支已勾完时，M1.2 仍须等待。主干上有已完成的归档及 `passed` 结论后，才推荐 M1.2。
-- 若双方决定改为仅提供 API，原本要求页面下载的 M1 应记录为被替代，明确 M1.2 的去向，新一轮复用 M1.1 的已验收接口。
-
-示例描述的是计划。复制 Markdown 不会同时复制归档记录，缺少关联证据时 CLI 不能据此确认成功。
+The historical Markdown alone does not include the matching OpenSpec archives; without those records its `passed` outcome cannot unlock M1.1. A human can practice history extraction by moving the entire closed M0 section into `openspec/roadmaps/archive/M0.md`, preserving all fields and evidence, leaving the main file in place, then checking validation and source locations.

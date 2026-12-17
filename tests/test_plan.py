@@ -1,4 +1,8 @@
+import sys
+from pathlib import Path
 import unittest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "skills" / "openspec-roadmap" / "scripts"))
 
 from plan import parse
 
@@ -98,7 +102,7 @@ Some text
         _, issues = parse(text)
         self.assertEqual(issues, [])
         _, issues = parse(text + "- Depends on: M0.1\n")
-        cycles = [i for i in issues if "循环" in i["message"]]
+        cycles = [i for i in issues if "cycle" in i["message"]]
         self.assertTrue(cycles)
         self.assertIn("M0.1", cycles[0]["message"])
         self.assertIn("M1.1", cycles[0]["message"])

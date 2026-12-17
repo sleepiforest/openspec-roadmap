@@ -1,7 +1,8 @@
 # Working on OpenSpec Roadmap
 
-- `roadmap` is an executable Python script, not a package. Keep it executable and beside `plan.py`. The parser owns Markdown and graph checks; the script joins OpenSpec records and ranks work. Use only the Python 3.10+ standard library.
-- For planning or handoff, read `skills/roadmap/SKILL.md`. This repo has its own live `openspec/roadmap.md`. When querying another project, pass `--root` **its worktree root**, not its `openspec/` directory or the tool checkout.
+- The executable implementation `skills/openspec-roadmap/scripts/roadmap` lives beside `skills/openspec-roadmap/scripts/plan.py`; the root `./roadmap` is a thin entry point to it. The parser owns Markdown and graph checks; the script joins OpenSpec records and ranks work. Use only the Python 3.10+ standard library.
+- For explicit Roadmap planning or handoff, read `skills/openspec-roadmap/SKILL.md`. This repo has its own live `openspec/roadmap.md`. When querying another project, pass `--root` **its worktree root**, not its `openspec/` directory or the tool checkout.
+- If OpenCode already references the main worktree's `skills/` parent, keep that configuration and do not install another copy: once that referenced worktree has the new directory, reload as needed and switch from `@roadmap` to `@openspec-roadmap`. A task worktree alone does not switch the live entry. Direct references to the old child directory or file must be updated separately; business plans and archives do not move.
 - Keep queries read-only and logs on stderr. `validate` can succeed offline with a warning; `status` and `next` need `openspec list --all --json`. Only a unique archive with nonzero, fully completed tasks **and** `Outcome: passed` unlocks dependents.
 - Run `python3 -m unittest discover -s tests` from the repo root. Focus with `-p test_plan.py` or `-p test_cli.py`. CLI tests isolate `PATH` and exercise a real 10-second timeout; they do not verify the installed OpenSpec CLI.
 - Run both `./roadmap validate` for the dependency graph and `openspec validate --all --strict` for specs and changes. Use `./roadmap next --json` for a live integration check.

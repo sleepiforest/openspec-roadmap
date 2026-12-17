@@ -1,9 +1,11 @@
-# 导出工具路线图（示例）
+# Export tool Roadmap: historical exercise
 
-## M1: 交付 CSV 导出
+This exercise describes a history, not bundled OpenSpec records. For a fresh, independently usable plan, see the [distribution example](../skills/openspec-roadmap/assets/roadmap.md).
+
+## M1: Deliver CSV export
 - Priority: P0
 
-用户可以下载当前筛选结果。沿用已有权限，验收时核对行数和中文内容。
+Users can download the currently filtered results. Retain existing permissions; verify row counts and non-ASCII text during acceptance.
 
 ### M1.1: export-filtered-csv
 - Depends on: M0.1
@@ -11,19 +13,19 @@
 ### M1.2: download-csv
 - Depends on: M1.1
 
-## M2: 补充导出帮助
+## M2: Add export help
 - Priority: P2
 
 ### M2.1: explain-download
 - Depends on: M1.2
 
-## 归档
+## Archive
 
-## M0: 确认格式兼容性
+## M0: Check format compatibility
 - Priority: P0
-- Closed: 2026-12-17 已完成对照，改为只交付 CSV，后续见 M1。
+- Closed: 2026-12-17 comparison complete; deliver CSV only, continued in M1.
 
 ### M0.1: compare-export-formats
 - Outcome: passed
 
-对照结果：测试软件能直接打开 CSV，无法打开 JSON。验收的是对照实验，而非 JSON 支持。
+Comparison evidence: the test application opens CSV directly but cannot open JSON. Acceptance covers the comparison, not JSON support.

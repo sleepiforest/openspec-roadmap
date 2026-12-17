@@ -8,6 +8,7 @@ import unittest
 
 
 CLI = Path(__file__).resolve().parents[1] / "roadmap"
+BUNDLED = CLI.parent / "skills" / "openspec-roadmap" / "scripts" / "roadmap"
 PLAN = "## M0: Phase\n- Priority: P0\n### M0.1: alpha\n"
 
 
@@ -39,6 +40,46 @@ class CliTests(unittest.TestCase):
     def human(self, command):
         return subprocess.run([str(CLI), command, "--root", str(self.root)],
                               env=self.env, capture_output=True, text=True)
+
+    def test_entrypoints_match_and_english_diagnostics(self):
+        self.fake_tool({"root": {"path": str(self.root)}, "changes": []})
+        for plan, command, expected in (
+            (PLAN, "next", 0),
+            (PLAN + "### M0.2: beta\n- Depends on: M9.1\n", "validate", 1),
+            (PLAN, "status", 2),
+        ):
+            self.plan.write_text(plan)
+            if expected == 2:
+                (self.bin / "openspec").unlink()
+            for json_mode in (False, True):
+                results = [
+                    subprocess.run([str(entry), command, "--root", str(self.root)] +
+                                   (["--json"] if json_mode else []),
+                                   cwd=self.bin, env=self.env, capture_output=True, text=True)
+                    for entry in (CLI, BUNDLED)
+                ]
+                self.assertEqual([r.returncode for r in results], [expected, expected])
+                self.assertEqual(results[0].stdout, results[1].stdout)
+                for result in results:
+                    self.assertIn("INFO" if expected == 0 else "ERROR", result.stderr)
+                    self.assertNotIn(" INFO ", result.stdout)
+                    if json_mode:
+                        data = json.loads(result.stdout)
+                        if expected == 1:
+                            diagnostic = data["issues"][0]
+                            self.assertIn("unknown dependency M9.1", diagnostic["message"])
+                            self.assertEqual((diagnostic["file"], diagnostic["line"]), (str(self.plan), 5))
+                        elif expected == 2:
+                            self.assertIn("Cannot read OpenSpec", data["issues"][0]["message"])
+                            self.assertEqual(data["next"], [])
+                    elif expected == 0:
+                        self.assertIn("Recommended:", result.stdout)
+                    elif expected == 2:
+                        self.assertIn("Cannot read OpenSpec", result.stdout)
+        offline = self.human("validate")
+        self.assertEqual(offline.returncode, 0)
+        self.assertIn("warning:", offline.stdout)
+        self.assertIn("Cannot read OpenSpec", offline.stdout)
 
     def test_reject_external_and_cyclic_plan_paths(self):
         self.fake_tool({"root": {"path": str(self.root)}, "changes": []})
@@ -98,11 +139,11 @@ class CliTests(unittest.TestCase):
         self.fake_tool({"root": {"path": str(self.root)}, "changes": []})
         result = self.human("next")
         self.assertEqual(result.returncode, 0)
-        self.assertIn("当前无待排期里程碑", result.stdout)
+        self.assertIn("No current stages to schedule", result.stdout)
         self.assertIn("M0.2 beta", result.stdout)
-        self.assertIn("等待: M0.1", result.stdout)
+        self.assertIn("waiting for: M0.1", result.stdout)
         self.assertNotIn("M0.3", result.stdout)
-        self.assertNotIn("推荐:", result.stdout)
+        self.assertNotIn("Recommended:", result.stdout)
         self.assertEqual(self.run_cli("next")[1]["next"], [])
 
     def test_manual_archive_preserves_dependency_and_sources(self):
@@ -139,7 +180,7 @@ class CliTests(unittest.TestCase):
         path.write_text("## M0: Old\n- Priority: P0\n- Closed: done\n")
         self.fake_tool({"root": {"path": str(self.root)}, "changes": []})
         self.assertEqual(self.run_cli("next")[0], 0)
-        self.assertIn("当前无待排期里程碑", self.human("next").stdout)
+        self.assertIn("No current stages to schedule", self.human("next").stdout)
         path.write_text("## M0: Old\n- Priority: P0\n")
         code, data = self.run_cli("validate")
         self.assertEqual(code, 1)
@@ -148,7 +189,7 @@ class CliTests(unittest.TestCase):
         self.plan.write_text("## M1: New\n- Priority: P0\n### M1.1: beta\n- Depends on: M0.1\n")
         code, data = self.run_cli("validate")
         self.assertEqual(code, 1)
-        self.assertTrue(any("循环" in i["message"] and i["file"] in (str(path), str(self.plan))
+        self.assertTrue(any("cycle" in i["message"] and i["file"] in (str(path), str(self.plan))
                             for i in data["issues"]))
 
     def test_archive_format_and_cross_file_diagnostics(self):
@@ -179,16 +220,16 @@ class CliTests(unittest.TestCase):
         code, data = self.run_cli("validate")
         self.assertEqual(code, 1)
         self.assertTrue(any(i["file"] == str(path) and i["line"] == 5
-                            and "M2" in i["message"] and "只允许一个阶段" in i["message"]
+                            and "M2" in i["message"] and "only one stage" in i["message"]
                             for i in data["issues"]))
         path.unlink()
         path.write_text("## M0: Old\n- Priority: P0\n- Closed: done\n### M0.1: alpha\n- Depends on: M9.1\n")
         code, data = self.run_cli("validate")
         self.assertEqual(code, 1)
-        self.assertTrue(any(i["file"] == str(path) and i["line"] == 5 and "未知依赖" in i["message"]
+        self.assertTrue(any(i["file"] == str(path) and i["line"] == 5 and "unknown dependency" in i["message"]
                             for i in data["issues"]))
         self.plan.write_text("## M0: Duplicate empty stage\n- Priority: P0\n")
-        self.assertTrue(any("阶段编号重复" in i["message"] for i in self.run_cli("validate")[1]["issues"]))
+        self.assertTrue(any("duplicate stage ID" in i["message"] for i in self.run_cli("validate")[1]["issues"]))
 
     def test_archived_predecessor_unlock_contract_and_read_only(self):
         archive = self.root / "openspec" / "roadmaps" / "archive"
@@ -229,20 +270,21 @@ class CliTests(unittest.TestCase):
 
     def test_next_human_recommendations_and_status(self):
         self.plan.write_text(PLAN + """### M0.2: running
-### M0.3: created
+### M0.3: beta
 ### M0.4: blocked
 - Depends on: M0.1
 """)
         self.fake_tool({"root": {"path": str(self.root)}, "changes": [
             {"name": "running", "archived": False, "completedTasks": 1, "totalTasks": 2},
-            {"name": "created", "archived": False, "completedTasks": 0, "totalTasks": 2}]})
+            {"name": "beta", "archived": False, "completedTasks": 0, "totalTasks": 2}]})
         result = self.human("next")
         self.assertEqual(result.returncode, 0)
-        self.assertLess(result.stdout.index("M0.2"), result.stdout.index("M0.1"))
-        self.assertIn("继续", result.stdout)
-        self.assertIn("未创建", result.stdout)
-        self.assertIn("已创建", result.stdout)
-        self.assertNotIn("M0.4", result.stdout)
+        recommendations = [line for line in result.stdout.splitlines() if line.startswith("M0.")]
+        self.assertEqual(recommendations, [
+            "M0.2 running P0 continue",
+            "M0.1 alpha P0 not yet created",
+            "M0.3 beta P0 created",
+        ])
         self.assertIn("M0.4", self.human("status").stdout)
 
     def test_next_human_review_blocked_and_done(self):
@@ -251,14 +293,14 @@ class CliTests(unittest.TestCase):
             {"name": "alpha", "archived": False, "completedTasks": 1, "totalTasks": 1}]})
         result = self.human("next")
         self.assertIn("M0.1", result.stdout)
-        self.assertIn("验收", result.stdout)
-        self.assertIn("归档", result.stdout)
+        self.assertIn("acceptance", result.stdout)
+        self.assertIn("archive", result.stdout)
         self.assertIn("M0.2", result.stdout)
-        self.assertIn("等待", result.stdout)
+        self.assertIn("waiting", result.stdout)
         self.plan.write_text("## M0: Phase\n- Priority: P0\n### M0.1: alpha\n- Outcome: passed\n")
         self.fake_tool({"root": {"path": str(self.root)}, "changes": [
             {"name": "2026-01-01-alpha", "archived": True, "completedTasks": 1, "totalTasks": 1}]})
-        self.assertIn("全部完成", self.human("next").stdout)
+        self.assertIn("All complete", self.human("next").stdout)
 
     def test_failure_logged_as_error_and_json_preserved(self):
         result = subprocess.run([str(CLI), "next", "--root", str(self.root), "--json"],
@@ -350,7 +392,7 @@ class CliTests(unittest.TestCase):
                 self.assertEqual(code, 0)
                 self.assertEqual(data["items"][0]["state"], "UNKNOWN")
                 self.assertEqual(data["items"][0]["outcome"], outcome)
-                self.assertTrue(any("M0.1" in i["message"] and "同名" in i["message"]
+                self.assertTrue(any("M0.1" in i["message"] and "same name" in i["message"]
                                     for i in data["issues"]))
                 self.assertEqual(data["items"][1]["blocked_by"], ["M0.1"])
                 self.assertEqual(data["next"], [])

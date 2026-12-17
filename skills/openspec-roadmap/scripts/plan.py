@@ -91,11 +91,11 @@ def _validate_graph(items, ids, issue):
         line = current.dep_line or current.line
         for dep in current.depends:
             if dep not in ids:
-                issue(line, f"{current.id}: 未知依赖 {dep}", file=current.file)
+                issue(line, f"{current.id}: unknown dependency {dep}", file=current.file)
             elif dep == current.id:
-                issue(line, f"{current.id}: 不可自依赖", file=current.file)
+                issue(line, f"{current.id}: self-dependency is not allowed", file=current.file)
             elif ids[dep].outcome in {"failed", "stopped", "superseded"}:
-                issue(line, f"{current.id}: 前置 {dep} 的 Outcome 为 {ids[dep].outcome}，需要改道", "warning", file=current.file)
+                issue(line, f"{current.id}: prerequisite {dep} has Outcome {ids[dep].outcome}; reroute required", "warning", file=current.file)
 
     graph = {ident: [dep for dep in item.depends if dep in ids and dep != ident]
              for ident, item in ids.items()}
@@ -106,50 +106,50 @@ def _validate_graph(items, ids, issue):
         # graphlib reports the path in edge order; each node lists its predecessors.
         node = cycle[1]
         item = ids[node]
-        issue(item.dep_line or item.line, "依赖循环: " + " -> ".join(cycle), file=item.file)
+        issue(item.dep_line or item.line, "Dependency cycle: " + " -> ".join(cycle), file=item.file)
 
 
 def _apply_field(declaration, line_no, stage, item, stage_fields, item_fields, issue):
     """Validate and apply a reserved field in its current context."""
     key, value, valid = declaration
     if not valid:
-        issue(line_no, f"{item.id if item else 'Roadmap'}: 字段格式不合法: {key}")
+        issue(line_no, f"{item.id if item else 'Roadmap'}: invalid field format: {key}")
         return
     item_field = key in {"Depends on", "Outcome"}
     target = item if item_field else stage
     fields = item_fields if item_field else stage_fields
     if target is None or (not item_field and stage["started"]):
-        issue(line_no, f"{key}: 字段位置不合法")
+        issue(line_no, f"{key}: invalid field position")
         return
     ident = item.id if item_field else stage["id"]
     if key in fields:
-        issue(line_no, f"{ident}: {key} 重复")
+        issue(line_no, f"{ident}: duplicate {key}")
         return
     fields.add(key)
     if key == "Priority":
         if value not in {"P0", "P1", "P2", "P3"}:
-            issue(line_no, f"{ident}: Priority 不合法: {value}")
+            issue(line_no, f"{ident}: invalid Priority: {value}")
         else:
             stage["priority"] = value
     elif key == "Closed":
         if not value:
-            issue(line_no, f"{ident}: Closed 不可为空")
+            issue(line_no, f"{ident}: Closed must not be empty")
         else:
             stage["closed"] = True
     elif key == "Outcome":
         if value not in {"passed", "failed", "stopped", "superseded"}:
-            issue(line_no, f"{ident}: Outcome 不合法: {value}")
+            issue(line_no, f"{ident}: invalid Outcome: {value}")
         else:
             item.outcome = value
     else:
         deps = [part.strip() for part in value.split(",")]
         if any(not re.fullmatch(_ID, dep) for dep in deps):
-            issue(line_no, f"{ident}: Depends on 格式不合法: {value}")
+            issue(line_no, f"{ident}: invalid Depends on format: {value}")
         else:
             item.depends = deps
             item.dep_line = line_no
             if len(set(deps)) != len(deps):
-                issue(line_no, f"{ident}: 依赖编号重复")
+                issue(line_no, f"{ident}: duplicate dependency ID")
 
 
 def _parse_file(context, file, text, archive):
@@ -165,13 +165,13 @@ def _parse_file(context, file, text, archive):
 
     def finish_stage():
         if stage and "Priority" not in stage_fields:
-            issue(stage["line"], f'{stage["id"]}: 缺少 Priority')
+            issue(stage["line"], f'{stage["id"]}: missing Priority')
         if stage and archive and not stage["closed"]:
-            issue(stage["line"], f'{stage["id"]}: 归档阶段必须有非空 Closed')
+            issue(stage["line"], f'{stage["id"]}: archived stage requires a nonempty Closed')
 
     for line_no, stripped in _content_lines(text):
         if re.match(r"^#{1,6}M\d", stripped):
-            issue(line_no, f"标题缺少空格: {stripped}")
+            issue(line_no, f"Heading is missing a space: {stripped}")
             continue
         heading = re.match(r"^(#{1,6})\s+(.*)$", stripped)
         if heading:
@@ -183,38 +183,38 @@ def _parse_file(context, file, text, archive):
                 if match:
                     sid, title = match.groups()
                     if sid in stages:
-                        issue(line_no, f"{sid}: 阶段编号重复")
+                        issue(line_no, f"{sid}: duplicate stage ID")
                     stages.add(sid)
                     local_stages.append((sid, line_no))
                     if not archive:
                         context.main_stages += 1
                     stage = {"id": sid, "title": title, "line": line_no, "priority": "", "closed": False, "started": False}
                 elif re.match(r"M\d", content):
-                    issue(line_no, f"阶段标题不合法: {content}")
+                    issue(line_no, f"Invalid stage heading: {content}")
             elif level == 3:
                 item, item_fields = None, set()
                 match = re.fullmatch(rf"({_ID}):\s*({_NAME})", content)
                 if match:
                     ident, name = match.groups()
                     if not stage:
-                        issue(line_no, f"{ident}: 不属于阶段")
+                        issue(line_no, f"{ident}: does not belong to a stage")
                         continue
                     stage["started"] = True
                     if ident.rsplit(".", 1)[0] != stage["id"]:
-                        issue(line_no, f'{ident}: 不属于 {stage["id"]}')
+                        issue(line_no, f'{ident}: does not belong to {stage["id"]}')
                     if ident in ids:
-                        issue(line_no, f"{ident}: 编号重复")
+                        issue(line_no, f"{ident}: duplicate ID")
                     if name in names:
-                        issue(line_no, f"{ident}: Change 名称重复: {name}")
+                        issue(line_no, f"{ident}: duplicate Change name: {name}")
                     names.add(name)
                     item = Item(ident, name, line_no, stage["priority"], stage["id"], stage["title"], stage["closed"])
                     item.file = file
                     items.append(item)
                     ids.setdefault(ident, item)
                 elif re.match(r"M\d", content):
-                    issue(line_no, f"Change 标题不合法: {content}")
+                    issue(line_no, f"Invalid Change heading: {content}")
             elif re.match(r"M\d", content):
-                issue(line_no, f"标题层级不合法: {content}")
+                issue(line_no, f"Invalid heading level: {content}")
             continue
 
         declaration = _field(stripped)
@@ -225,12 +225,12 @@ def _parse_file(context, file, text, archive):
     if archive:
         filename = Path(file).name
         if not local_stages:
-            issue(1, f"{filename}: 归档文件没有有效阶段")
+            issue(1, f"{filename}: archive has no valid stage")
         for index, (sid, line_no) in enumerate(local_stages):
             if filename != f"{sid}.md":
-                issue(line_no, f"{sid}: 阶段编号与归档文件名 {filename} 不一致")
+                issue(line_no, f"{sid}: stage ID does not match archive filename {filename}")
             if index:
-                issue(line_no, f"{sid}: 归档文件只允许一个阶段")
+                issue(line_no, f"{sid}: archive permits only one stage")
 
 
 def parse_documents(documents):
@@ -239,7 +239,7 @@ def parse_documents(documents):
     for file, text, archive in documents:
         _parse_file(context, file, text, archive)
     if not context.stages:
-        context.issue(1, "计划为空或没有有效阶段", file=documents[0][0])
+        context.issue(1, "Roadmap is empty or has no valid stage", file=documents[0][0])
     _validate_graph(context.items, context.ids, context.issue)
     only_history = not context.main_stages and any(archive for _, _, archive in documents) and bool(context.stages)
     return context.items, context.issues, only_history
